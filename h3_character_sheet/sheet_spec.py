@@ -906,7 +906,18 @@ BLUR_MODES = ("auto", "on", "off")
 #: **6-8 steps** - so the old 25-step default was spending ~3x the time for nothing. 8 is the
 #: top of that range, which gives the most motion of it. A non-turbo checkpoint (or a
 #: guidance/cfg workflow) still wants 20-30; that is one field in the Settings tab.
-DEFAULT_STEPS = 8
+DEFAULT_IMAGE_STEPS = 6
+DEFAULT_VIDEO_STEPS = 8
+DEFAULT_STEPS = DEFAULT_IMAGE_STEPS
+DEFAULT_SAMPLER = "euler"
+DEFAULT_VIDEO_SAMPLER = "res_multistep"
+
+#: MiniMax-H3-Image target resolution in megapixels (16 MP recommended native; trained range 4-16 MP).
+DEFAULT_IMAGE_MEGAPIXELS = 16.0
+IMAGE_MIN_MEGAPIXELS = 1.0
+IMAGE_MAX_MEGAPIXELS = 20.0
+IMAGE_RECOMMENDED_MIN_MP = 4.0
+IMAGE_RECOMMENDED_MAX_MP = 16.0
 
 DEFAULT_BLUR_MODE = "auto"
 
@@ -995,6 +1006,14 @@ RESOLUTION_CHOICES: tuple[tuple[str, str, int, int], ...] = (
 RESOLUTION_KEYS = tuple(choice[0] for choice in RESOLUTION_CHOICES)
 RESOLUTION_LABELS = {choice[0]: choice[1] for choice in RESOLUTION_CHOICES}
 
+#: Resolution chips for MiniMax-H3-Image: ``(key, label, megapixels, composite short edge)``.
+IMAGE_RESOLUTION_CHOICES: tuple[tuple[str, str, float, int], ...] = (
+    ("4mp", "4 MP", 4.0, 1440),
+    ("8mp", "8 MP", 8.0, 1792),
+    ("16mp", "16 MP", 16.0, 2176),
+)
+IMAGE_RESOLUTION_KEYS = tuple(choice[0] for choice in IMAGE_RESOLUTION_CHOICES)
+
 _ASPECTS = {
     "1:1": 1.0,
     "4:3": 4.0 / 3.0,
@@ -1024,6 +1043,31 @@ def aspect_ratio(value: Any, fallback: str = DEFAULT_ASPECT) -> float:
         if w > 0 and h > 0:
             return w / h
     return _ASPECTS.get(fallback, 1.5)
+
+
+def megapixels_size(
+    megapixels: Any,
+    aspect: Any = DEFAULT_ASPECT,
+    *,
+    align: int = ONE_PASS_ALIGN,
+    min_edge: int = 256,
+) -> tuple[int, int]:
+    """Compute ``(width, height)`` for a target megapixel area and aspect ratio, snapped to ``align``."""
+    import math
+
+    try:
+        mp = float(megapixels)
+    except (TypeError, ValueError):
+        mp = DEFAULT_IMAGE_MEGAPIXELS
+    mp = max(IMAGE_MIN_MEGAPIXELS, min(IMAGE_MAX_MEGAPIXELS, mp))
+    ratio = max(1e-6, aspect_ratio(aspect, DEFAULT_ASPECT))
+    target_pixels = mp * 1_000_000.0
+    ideal_w = math.sqrt(target_pixels * ratio)
+    ideal_h = math.sqrt(target_pixels / ratio)
+    step = max(1, int(align))
+    width = max(int(min_edge), int(round(ideal_w / step)) * step)
+    height = max(int(min_edge), int(round(ideal_h / step)) * step)
+    return width, height
 
 
 # --------------------------------------------------------------------------- #
@@ -1151,8 +1195,8 @@ class SheetLayoutSpec:
 @dataclass
 class SheetRenderSpec:
     frames_per_cell: int = DEFAULT_CELL_FRAMES
-    steps: int = 25
-    sampler: str = "res_multistep"
+    steps: int = DEFAULT_STEPS
+    sampler: str = DEFAULT_SAMPLER
     scheduler: str = "simple"
     cfg: float = 1.0
     seed: int = 42
@@ -1218,6 +1262,8 @@ class SheetRenderSpec:
     #: :data:`IMAGE_MEDIUMS`). Only the image engine reads it: the video model's medium is
     #: its own prior, and an empty value means "say nothing and let the model choose".
     image_medium: str = IMAGE_MEDIUMS[DEFAULT_IMAGE_MEDIUM_KIND]
+    #: Target resolution in megapixels for MiniMax-H3-Image (both one-pass and per-cell).
+    image_megapixels: float = DEFAULT_IMAGE_MEGAPIXELS
     #: The resolution control's choice - ``""``, ``"1080p"``, ``"1440p"`` or ``"4k"`` (see
     #: :data:`RESOLUTION_CHOICES`). It records that a size was CHOSEN, which is what lets a
     #: one-pass render be bigger than :data:`ONE_PASS_MAX_PIXELS` without being scaled: the two
@@ -1358,6 +1404,7 @@ class SheetSpec:
                 # Written even at the default, like the mode above: the medium is part of what a
                 # run was, and a saved workflow that cleared it has to say so.
                 "imageMedium": str(self.render.image_medium),
+                "imageMegapixels": float(self.render.image_megapixels),
                 "resolution": str(self.render.resolution),
                 # Round-trips so a run's own preview choice comes back with its settings.
                 "comfyPreview": bool(self.render.comfy_preview),
@@ -2020,12 +2067,20 @@ def parse_sheet_spec(raw: Any) -> SheetSpec:
         raise ValueError("sheet_data must be a JSON object.")
 
     render_raw = data.get("render") if isinstance(data.get("render"), dict) else {}
+    parsed_engine = _parse_engine(render_raw, warnings)
+    default_steps = DEFAULT_IMAGE_STEPS if parsed_engine == ENGINE_IMAGE else DEFAULT_VIDEO_STEPS
+    default_sampler = DEFAULT_SAMPLER if parsed_engine == ENGINE_IMAGE else DEFAULT_VIDEO_SAMPLER
+    raw_mp = render_raw.get("imageMegapixels", render_raw.get("image_megapixels"))
+    parsed_mp = min(
+        IMAGE_MAX_MEGAPIXELS,
+        max(IMAGE_MIN_MEGAPIXELS, _as_float(raw_mp, DEFAULT_IMAGE_MEGAPIXELS)),
+    )
     render = SheetRenderSpec(
         frames_per_cell=align_h3_frames(
             render_raw.get("framesPerCell", render_raw.get("frames_per_cell", DEFAULT_CELL_FRAMES))
         ),
-        steps=_clamp(_as_int(render_raw.get("steps"), 25), 1, 200),
-        sampler=str(render_raw.get("sampler") or "res_multistep").strip() or "res_multistep",
+        steps=_clamp(_as_int(render_raw.get("steps"), default_steps), 1, 200),
+        sampler=str(render_raw.get("sampler") or default_sampler).strip() or default_sampler,
         scheduler=str(render_raw.get("scheduler") or "simple").strip() or "simple",
         cfg=_as_float(render_raw.get("cfg"), 1.0),
         seed=_as_int(render_raw.get("seed"), 42),
@@ -2057,8 +2112,9 @@ def parse_sheet_spec(raw: Any) -> SheetSpec:
             ),
             True,
         ),
-        engine=_parse_engine(render_raw, warnings),
+        engine=parsed_engine,
         image_medium=_parse_image_medium(render_raw, warnings),
+        image_megapixels=parsed_mp,
         resolution=_parse_resolution(render_raw),
         comfy_preview=_as_bool(
             render_raw.get("comfyPreview", render_raw.get("comfy_preview")), False
@@ -3651,6 +3707,19 @@ __all__ = [
     "RESOLUTION_CHOICES",
     "RESOLUTION_KEYS",
     "RESOLUTION_LABELS",
+    "IMAGE_RESOLUTION_CHOICES",
+    "IMAGE_RESOLUTION_KEYS",
+    "DEFAULT_IMAGE_MEGAPIXELS",
+    "DEFAULT_IMAGE_STEPS",
+    "DEFAULT_VIDEO_STEPS",
+    "DEFAULT_STEPS",
+    "DEFAULT_SAMPLER",
+    "DEFAULT_VIDEO_SAMPLER",
+    "IMAGE_MIN_MEGAPIXELS",
+    "IMAGE_MAX_MEGAPIXELS",
+    "IMAGE_RECOMMENDED_MIN_MP",
+    "IMAGE_RECOMMENDED_MAX_MP",
+    "megapixels_size",
     "panel_box",
     "sheet_arrangement",
     "LIGHT_CLAUSE",

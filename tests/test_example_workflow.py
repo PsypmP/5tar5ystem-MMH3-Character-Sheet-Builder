@@ -231,7 +231,7 @@ def test_execute_accepts_every_widget_the_schema_declares():
 
     schema = sheet_node.MiniMaxH3CharacterSheet.define_schema()
     params = set(inspect.signature(sheet_node.MiniMaxH3CharacterSheet.execute).parameters)
-    link_inputs = {"model", "video_vae", "audio_vae", "clip", "image_vae", "image_model"}
+    link_inputs = {"model", "video_vae", "audio_vae", "clip", "image_vae", "image_model", "image_clip"}
     missing = [
         getattr(item, "id", None)
         for item in schema.inputs
@@ -254,7 +254,7 @@ def test_widget_values_match_the_node_schema_order():
     data = _workflow()
     node = next(item for item in data["nodes"] if item["type"] == "MiniMaxH3CharacterSheet")
     schema = sheet_node.MiniMaxH3CharacterSheet.define_schema()
-    link_inputs = {"model", "video_vae", "audio_vae", "clip", "image_vae", "image_model"}
+    link_inputs = {"model", "video_vae", "audio_vae", "clip", "image_vae", "image_model", "image_clip"}
     expected = [""]
     for item in schema.inputs:
         name = getattr(item, "id", None)
@@ -273,11 +273,12 @@ def test_widget_values_match_the_node_schema_order():
     # The v3 example is the 4K sheet the release screenshots were rendered from.
     assert settings["cell_size"] == 2048
     assert settings["frames_per_cell"] == 22
-    assert settings["sampler_name"] == "res_multistep"
+    assert settings["sampler_name"] == "euler"
     assert settings["scheduler"] == "simple"
     assert settings["sheet_layout"] == "hero-left"
     assert settings["sheet_columns"] == 2
     assert settings["engine"] == "image", "v3 ships on the engine the pack now defaults to"
+    assert settings["image_megapixels"] == 16
     assert settings["keep_frames"] is True
     assert settings["verbose_logging"] is False
     # Render settings live on the node's widgets (the payload carries references and
@@ -292,7 +293,7 @@ def test_widget_values_match_the_node_schema_order():
     assert spec.global_prompt == "" and spec.negative_prompt == "", "the user fills these in"
     # The node reads its render settings from the widgets, not from this payload
     # (see test_sheet_graph.py for the widget-authority contract).
-    assert settings["steps"] == 8
+    assert settings["steps"] == 6
     assert settings["shift_video"] == 12.0
     # `match` (the node's default) rather than the identity preset's `max`: the shipped
     # example is the plain one-click sheet, not a fidelity recipe.

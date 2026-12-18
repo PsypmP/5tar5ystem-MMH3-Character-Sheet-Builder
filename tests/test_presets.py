@@ -34,7 +34,7 @@ SCHEMA_WIDGETS = {
     getattr(item, "id", None)
     for item in sheet_node.MiniMaxH3CharacterSheet.define_schema().inputs
     if getattr(item, "id", None)
-} - {"model", "video_vae", "audio_vae", "clip"}
+} - {"model", "video_vae", "audio_vae", "clip", "image_model", "image_vae", "image_clip"}
 
 
 @pytest.fixture(autouse=True)

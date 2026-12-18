@@ -24,6 +24,7 @@ from .sheet_spec import (
     CLIP_FPS,
     CONTINUITY_FRAMES,
     DEFAULT_CELL_ASPECT,
+    DEFAULT_IMAGE_MEGAPIXELS,
     DEFAULT_REF_SCOPE,
     ENGINE_IMAGE,
     ENGINE_VIDEO,
@@ -43,6 +44,7 @@ from .sheet_spec import (
     continuation_keeps_scale,
     continuity_plan,
     describe_background,
+    megapixels_size,
 )
 
 #: H3 latents are 16px per token in each axis and the canvas is aligned to 32.
@@ -117,9 +119,16 @@ def cell_work_items(
     default_aspect = str(spec.render.cell_aspect or DEFAULT_CELL_ASPECT)
     guide_frames = continuity_plan(spec)
     image_engine = str(engine or ENGINE_VIDEO) == ENGINE_IMAGE
+    image_mp = float(getattr(spec.render, "image_megapixels", DEFAULT_IMAGE_MEGAPIXELS) or DEFAULT_IMAGE_MEGAPIXELS)
     items: list[dict[str, Any]] = []
     for index, cell in enumerate(spec.enabled_cells):
-        width, height = cell_render_size(short_edge, str(cell.aspect or default_aspect))
+        cell_aspect = str(cell.aspect or default_aspect)
+        if image_engine:
+            width, height = megapixels_size(
+                image_mp, cell_aspect, align=CELL_SIZE_STEP, min_edge=MIN_CELL_SIZE
+            )
+        else:
+            width, height = cell_render_size(short_edge, cell_aspect)
         refs = cell_references(spec, cell, scope=ref_scope)
         if image_engine:
             # H3-Image takes pictures only: the conditioning node has no video/audio inputs, and
@@ -234,20 +243,35 @@ def plan_tags(plan: dict[str, list[dict[str, Any]]]) -> list[str]:
 
 def work_summary(spec: SheetSpec, items: list[dict[str, Any]]) -> list[str]:
     """Human readable plan lines (report + panel status)."""
-    lines = [
-        f"Character sheet '{spec.name}': {len(items)} cell(s), "
-        f"{sum(int(item['frames']) for item in items)} frame(s) to sample.",
-        f"Layout: {spec.layout.layout} · {spec.layout.columns} column(s) · "
-        f"{spec.layout.aspect} @ {spec.layout.short_edge}px short edge.",
-        f"Background: {describe_background(spec)} · cells render in list order "
-        "(cell 1 first).",
-    ]
+    image_engine = str(spec.render.engine or ENGINE_VIDEO) == ENGINE_IMAGE
+    if image_engine:
+        mp = float(getattr(spec.render, "image_megapixels", DEFAULT_IMAGE_MEGAPIXELS) or DEFAULT_IMAGE_MEGAPIXELS)
+        lines = [
+            f"Character sheet '{spec.name}': {len(items)} still(s) to sample "
+            f"(MiniMax-H3-Image, target {mp:g} MP per cell).",
+            f"Layout: {spec.layout.layout} · {spec.layout.columns} column(s) · "
+            f"{spec.layout.aspect} @ {spec.layout.short_edge}px composite short edge.",
+            f"Background: {describe_background(spec)} · cells render in list order "
+            "(cell 1 first).",
+        ]
+    else:
+        lines = [
+            f"Character sheet '{spec.name}': {len(items)} cell(s), "
+            f"{sum(int(item['frames']) for item in items)} frame(s) to sample.",
+            f"Layout: {spec.layout.layout} · {spec.layout.columns} column(s) · "
+            f"{spec.layout.aspect} @ {spec.layout.short_edge}px short edge.",
+            f"Background: {describe_background(spec)} · cells render in list order "
+            "(cell 1 first).",
+        ]
     refs = reference_plan(spec)
     full = plan_tags(refs)
-    lines.append(
-        f"References: {len(refs['pictures'])} picture(s), "
-        f"{len(refs['videos'])} video(s), {len(refs['audios'])} audio(s)."
-    )
+    if image_engine:
+        lines.append(f"References: {len(refs['pictures'])} picture(s) (image engine).")
+    else:
+        lines.append(
+            f"References: {len(refs['pictures'])} picture(s), "
+            f"{len(refs['videos'])} video(s), {len(refs['audios'])} audio(s)."
+        )
     # A framing can leave out a reference it cannot show (an outfit photo on a
     # close-up); say so, because that is what keeps the other face out of the shot.
     for item in items:
@@ -257,44 +281,53 @@ def work_summary(spec: SheetSpec, items: list[dict[str, Any]]) -> list[str]:
                 f"{item['id']} is conditioned on {', '.join(tags)} only "
                 f"(the framing cannot show the rest)."
             )
-    chained = [item for item in items if int(item.get("continuity") or 0) > 0]
-    if chained:
-        lines.append(
-            f"Continuation: {len(chained)} cell(s) continue from the previous cell "
-            f"({CONTINUITY_FRAMES} frame(s) handed over, frames 1-{CONTINUITY_FRAMES} "
-            "of those cells re-render the previous tail; their picked frame comes from "
-            "the settled tail of the clip)."
-        )
-    # With the switch on 'auto' a framing change breaks the chain on purpose; saying so
-    # keeps "why is this cell not continuing?" from being a mystery in the report.
-    breaks: list[str] = []
-    for position, item in enumerate(items):
-        if position == 0 or int(item.get("continuity") or 0) > 0:
-            continue
-        mine = item.get("view")
-        theirs = items[position - 1].get("view")
-        if not continuation_keeps_scale(theirs, mine):
-            breaks.append(f"{item['id']} ({theirs} -> {mine})")
-    if breaks:
-        lines.append(
-            "Continuation: kept independent at a framing change: "
-            + ", ".join(breaks)
-            + " - the hand-over would carry the previous camera distance."
-        )
-    if spec.render.export_video:
-        lines.append(
-            f"Cell clips: every cell is also written as a video next to its frames "
-            f"(minimax_sheets/{spec.name}/clips/<cell>_0000N_.mp4, {CLIP_FPS:g} fps with the "
-            "audio H3 generated)."
-        )
+    if not image_engine:
+        chained = [item for item in items if int(item.get("continuity") or 0) > 0]
+        if chained:
+            lines.append(
+                f"Continuation: {len(chained)} cell(s) continue from the previous cell "
+                f"({CONTINUITY_FRAMES} frame(s) handed over, frames 1-{CONTINUITY_FRAMES} "
+                "of those cells re-render the previous tail; their picked frame comes from "
+                "the settled tail of the clip)."
+            )
+        # With the switch on 'auto' a framing change breaks the chain on purpose; saying so
+        # keeps "why is this cell not continuing?" from being a mystery in the report.
+        breaks: list[str] = []
+        for position, item in enumerate(items):
+            if position == 0 or int(item.get("continuity") or 0) > 0:
+                continue
+            mine = item.get("view")
+            theirs = items[position - 1].get("view")
+            if not continuation_keeps_scale(theirs, mine):
+                breaks.append(f"{item['id']} ({theirs} -> {mine})")
+        if breaks:
+            lines.append(
+                "Continuation: kept independent at a framing change: "
+                + ", ".join(breaks)
+                + " - the hand-over would carry the previous camera distance."
+            )
+        if spec.render.export_video:
+            lines.append(
+                f"Cell clips: every cell is also written as a video next to its frames "
+                f"(minimax_sheets/{spec.name}/clips/<cell>_0000N_.mp4, {CLIP_FPS:g} fps with the "
+                "audio H3 generated)."
+            )
     for item in items:
         guide = int(item.get("continuity") or 0)
-        lines.append(
-            f"- [{item['index']}] {item['id']}: {item['view']}/{item['pose']}/"
-            f"{item['expression']} · {item['frames']}f · {item['width']}x{item['height']} · "
-            f"seed {item['seed']}"
-            + (f" · continues {guide}f" if guide else "")
-        )
+        if image_engine:
+            mp_actual = (int(item["width"]) * int(item["height"])) / 1_000_000.0
+            lines.append(
+                f"- [{item['index']}] {item['id']}: {item['view']}/{item['pose']}/"
+                f"{item['expression']} · still · {item['width']}x{item['height']} "
+                f"({mp_actual:.1f} MP) · seed {item['seed']}"
+            )
+        else:
+            lines.append(
+                f"- [{item['index']}] {item['id']}: {item['view']}/{item['pose']}/"
+                f"{item['expression']} · {item['frames']}f · {item['width']}x{item['height']} · "
+                f"seed {item['seed']}"
+                + (f" · continues {guide}f" if guide else "")
+            )
     for warning in spec.warnings:
         lines.append(f"Warning: {warning}")
     return lines

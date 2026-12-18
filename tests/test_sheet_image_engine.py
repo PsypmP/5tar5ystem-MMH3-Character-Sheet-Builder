@@ -678,13 +678,57 @@ def test_the_light_is_stated_once_and_points_the_same_way_in_both_passes():
 def test_the_sockets_are_ordered_image_first_then_video():
     """The pair reads as "this is what the switch picks between": image on top, video under it.
 
-    All six sockets are optional for exactly this reason - ComfyUI draws required inputs before
+    All seven sockets are optional for exactly this reason - ComfyUI draws required inputs before
     optional ones, so no amount of reordering puts an optional socket above a required one.
     """
     schema = sheet_node.MiniMaxH3CharacterSheet.define_schema()
     sockets = [item.id for item in schema.inputs
                if item.io_type in ("MODEL", "VAE", "CLIP")]
-    assert sockets == ["image_model", "model", "video_vae", "audio_vae", "clip", "image_vae"], sockets
+    assert sockets == [
+        "image_model", "image_vae", "image_clip", "model", "video_vae", "audio_vae", "clip"
+    ], sockets
+
+
+def test_both_clip_sockets_are_resolved_by_the_engine():
+    img_clip, vid_clip = "IMG_CLIP", "VID_CLIP"
+    assert sheet_node.resolve_engine_clip(vid_clip, img_clip, "image")[0] == img_clip
+    assert sheet_node.resolve_engine_clip(vid_clip, img_clip, "video")[0] == vid_clip
+    # one socket only: fallback works in both directions
+    picked, note = sheet_node.resolve_engine_clip(vid_clip, None, "image")
+    assert picked == vid_clip and "image_clip" in note
+    picked, note = sheet_node.resolve_engine_clip(None, img_clip, "video")
+    assert picked == img_clip and "clip" in note
+
+
+def test_image_defaults_match_minimax_h3_image_recipe():
+    schema = sheet_node.MiniMaxH3CharacterSheet.INPUT_TYPES()["required"]
+    assert schema["engine"][1]["default"] == ss.ENGINE_IMAGE
+    assert schema["steps"][1]["default"] == 6
+    assert schema["sampler_name"][1]["default"] == "euler"
+    assert schema["scheduler"][1]["default"] == "simple"
+    assert schema["image_megapixels"][1]["default"] == 16.0
+    assert list(schema)[-1] == "image_megapixels"
+
+
+def test_image_megapixels_drives_one_pass_and_per_cell_sizes():
+    from h3cs import planner as pl
+
+    spec_16 = _image_spec(
+        sheet={"aspect": "3:2"},
+        render={"engine": "image", "imageMegapixels": 16.0},
+    )
+    plan_16 = op.one_pass_plan(spec_16)
+    assert (plan_16["width"], plan_16["height"]) == (4896, 3264)
+
+    spec_4 = _image_spec(
+        sheet={"aspect": "3:2"},
+        render={"engine": "image", "imageMegapixels": 4.0},
+    )
+    plan_4 = op.one_pass_plan(spec_4)
+    assert (plan_4["width"], plan_4["height"]) == (2464, 1632)
+
+    cells_16 = pl.cell_work_items(spec_16, engine="image")
+    assert (cells_16[0]["width"], cells_16[0]["height"]) == (3456, 4608)
 
 
 def test_an_unwired_socket_says_what_to_wire():

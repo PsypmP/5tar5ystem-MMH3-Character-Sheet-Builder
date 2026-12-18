@@ -47,50 +47,80 @@ KNOB_LAYOUT: tuple[dict[str, Any], ...] = (
     {"name": "output_name", "label": "Sheet name", "group": "Output", "span": 2, "row": 0},
     {"name": "keep_frames", "label": "Keep frames", "group": "Output", "row": 0},
     # One cell: how big, what shape, how long.
-    {"name": "cell_size", "label": "Cell size", "group": "Render", "row": 0,
-     "hint": "short edge of one cell; the resolution buttons pair it"},
-    {"name": "cell_aspect", "label": "Cell shape", "group": "Render", "row": 0},
+    {"name": "cell_size", "label": "Cell size (video)", "group": "Render", "row": 0,
+     "engines": ["video"],
+     "hint": "video engine: short edge of one cell; the resolution buttons pair it"},
+    {"name": "cell_aspect", "label": "Cell shape", "group": "Render", "row": 0,
+     "engines": ["image", "video"]},
     {"name": "frames_per_cell", "label": "Frames", "group": "Render", "row": 0,
-     "hint": "H3 samples 5, 22, 39..."},
+     "engines": ["video"],
+     "hint": "video engine: H3 samples 5, 22, 39..."},
     # How it is sampled.
-    {"name": "steps", "label": "Steps", "group": "Render", "row": 1},
-    {"name": "sampler_name", "label": "Sampler", "group": "Render", "row": 1},
-    {"name": "scheduler", "label": "Scheduler", "group": "Render", "row": 1},
+    {"name": "steps", "label": "Steps", "group": "Render", "row": 1,
+     "engines": ["image", "video"],
+     "hint": "Image: 6 (PDD distilled, fixed); Video TURBO: 8"},
+    {"name": "sampler_name", "label": "Sampler", "group": "Render", "row": 1,
+     "engines": ["image", "video"],
+     "hint": "Image: euler (fixed); Video TURBO: res_multistep"},
+    {"name": "scheduler", "label": "Scheduler", "group": "Render", "row": 1,
+     "engines": ["image", "video"]},
     # Which noise, and what the seed does after each render: one decision, one row.
-    {"name": "seed", "label": "Seed", "group": "Render", "row": 2},
+    {"name": "seed", "label": "Seed", "group": "Render", "row": 2,
+     "engines": ["image", "video"]},
     # Flow shift, one per stream.
-    {"name": "shift_video", "label": "Shift video", "group": "Render", "row": 3},
-    {"name": "shift_audio", "label": "Shift audio", "group": "Render", "row": 3},
+    {"name": "shift_video", "label": "Shift video", "group": "Render", "row": 3,
+     "engines": ["video"]},
+    {"name": "shift_audio", "label": "Shift audio", "group": "Render", "row": 3,
+     "engines": ["video"]},
+    # Image engine resolution in megapixels (recommended: 16 MP; trained range: 4-16 MP).
+    {"name": "image_megapixels", "label": "Megapixels (image)", "group": "Render", "row": 4,
+     "engines": ["image"],
+     "hint": "16 MP rec (4-16 MP)"},
     # How the references are fed in.
     {"name": "ref_image_size", "label": "Reference size", "group": "References", "row": 0,
-     "hint": "'max' = the 2048px pipeline, several times slower"},
-    {"name": "ref_scope", "label": "Reference scope", "group": "References", "row": 0},
+     "engines": ["video"],
+     "hint": "video engine: 'max' = the 2048px pipeline, several times slower"},
+    {"name": "ref_scope", "label": "Reference scope", "group": "References", "row": 0,
+     "engines": ["image", "video"]},
     # The sheet itself: arrangement, then resolution, then its backdrop.
-    {"name": "sheet_layout", "label": "Layout", "group": "Sheet", "row": 0},
-    {"name": "sheet_columns", "label": "Columns", "group": "Sheet", "row": 0},
-    {"name": "sheet_aspect", "label": "Sheet aspect", "group": "Sheet", "row": 0},
+    {"name": "sheet_layout", "label": "Layout", "group": "Sheet", "row": 0,
+     "engines": ["image", "video"]},
+    {"name": "sheet_columns", "label": "Columns", "group": "Sheet", "row": 0,
+     "engines": ["image", "video"]},
+    {"name": "sheet_aspect", "label": "Sheet aspect", "group": "Sheet", "row": 0,
+     "engines": ["image", "video"]},
     {"name": "sheet_short_edge", "label": "Sheet size (custom)", "group": "Sheet", "row": 1,
-     "hint": "the resolution buttons set this - type here for anything else"},
-    {"name": "sheet_fit", "label": "Fit", "group": "Sheet", "row": 1},
-    {"name": "sheet_captions", "label": "Captions", "group": "Sheet", "row": 1},
-    {"name": "sheet_background", "label": "Background", "group": "Sheet", "span": 2, "row": 2},
+     "engines": ["image", "video"],
+     "hint": "video / per-cell composite short edge"},
+    {"name": "sheet_fit", "label": "Fit", "group": "Sheet", "row": 1,
+     "engines": ["image", "video"]},
+    {"name": "sheet_captions", "label": "Captions", "group": "Sheet", "row": 1,
+     "engines": ["image", "video"]},
+    {"name": "sheet_background", "label": "Background", "group": "Sheet", "span": 2, "row": 2,
+     "engines": ["image", "video"]},
     # The render mode: ONE pass for the whole sheet (the default), or one render per cell. Sits
     # with the sheet's own settings because it decides what the sheet costs and what it is.
     {"name": "single_pass", "label": "One-pass sheet", "group": "Sheet", "row": 2,
+     "engines": ["image", "video"],
      "hint": "one H3 render for the whole sheet; off = per-cell renders"},
     # Which model draws it. Next to the mode because the engine is a different renderer.
     {"name": "engine", "label": "Engine", "group": "Sheet", "row": 3,
+     "engines": ["image", "video"],
      "hint": "image = MiniMax-H3-Image stills; video = H3 ref2va"},
     # What the image engine draws IN. The video model needs no such line; H3-Image takes the
     # medium from the prompt, and with nothing said it paints a reference photo as an
     # illustration. Same row as the engine, because it belongs to that switch.
     {"name": "image_medium", "label": "Medium (image engine)", "group": "Sheet", "row": 3,
      "span": 2, "multiline": True, "kind": "medium",
+     "engines": ["image"],
      "hint": "pick one, or type your own sentence; clear it to let the model choose"},
     # Per-cell extras.
-    {"name": "continuity", "label": "Continuation", "group": "Cells", "row": 0},
-    {"name": "export_video", "label": "Export clips", "group": "Cells", "row": 0},
-    {"name": "verbose_logging", "label": "Verbose log", "group": "Debug", "row": 0},
+    {"name": "continuity", "label": "Continuation", "group": "Cells", "row": 0,
+     "engines": ["video"]},
+    {"name": "export_video", "label": "Export clips", "group": "Cells", "row": 0,
+     "engines": ["video"]},
+    {"name": "verbose_logging", "label": "Verbose log", "group": "Debug", "row": 0,
+     "engines": ["image", "video"]},
 )
 
 #: Section order in the panel.
@@ -202,6 +232,7 @@ def _knob(
         # panel can fill the box with the sentence a pick stands for - and can show which preset
         # the current sentence came from, or "Custom" when it came from nowhere.
         "presets": _medium_presets() if str(described.get("kind") or "") == "medium" else [],
+        "engines": list(described.get("engines") or ["image", "video"]),
         "frontend": bool(frontend),
     }
 

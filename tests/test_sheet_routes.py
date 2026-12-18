@@ -324,6 +324,7 @@ def test_the_plan_report_names_blurred_clips_too():
             "pictures": [{"imageFile": "a.png", "role": "face and hair"}],
             "videos": [{"videoFile": "b.mp4", "role": "clothing and body"}],
         },
+        "render": {"engine": "video"},
         "cells": [{"id": "c", "view": "portrait", "frames": 124}],
     }
     answer = _call({"action": "plan", "spec": payload})

@@ -362,9 +362,10 @@ SECTIONS: tuple[HelpSection, ...] = (
             "medium named, it paints a reference photograph as a glossy concept-art "
             "illustration. The line is placed right after the sheet's global description; clear "
             "the field to let the model choose. It is ignored by the video engine.",
-            "One-pass: the canvas is clamped into the model's own 4-16 MP window, whatever the "
-            "resolution buttons asked for. Per-cell: Cell size is honoured (the model is tuned "
-            "for 4 MP and up). Either way the report states the size actually rendered.",
+            "Image resolution uses **Megapixels** (`image_megapixels`, default **16 MP**, "
+            "chips for **4 MP / 8 MP / 16 MP**): both one-pass and per-cell stills snap to "
+            "a 32px grid at that target area (4896x3264 at 3:2, 4000x4000 at 1:1). Video mode "
+            "keeps the 1080p / 1440p / 4K chips and `cell_size`.",
             "Needs ComfyUI 0.45 or newer (that is the first release with the "
             "MiniMaxH3ImageConditioning node) and two files: the image model in "
             "models/diffusion_models/ and the image VAE in models/vae/. The text encoder is "
@@ -382,9 +383,9 @@ SECTIONS: tuple[HelpSection, ...] = (
             "what touches the floor) and never which way the camera is, because a pose with a "
             "direction contradicts a side or back view and the model resolves that by turning "
             "the figure around.",
-            "Wire it: the image model into UNETLoader → this node's *model*; the same "
-            "CLIPLoader (type minimax) → *clip*; VAELoader (minimax_h3_image_vae_fp16) → "
-            "*image_vae*. The video and audio VAEs stay unconnected.",
+            "Wire it: the image model into UNETLoader → *image_model*; CLIPLoader (type minimax) "
+            "→ *image_clip* (or share the video *clip* socket); VAELoader (minimax_h3_image_vae_fp16) "
+            "→ *image_vae*. The video and audio VAEs stay on the video sockets.",
             "License: MiniMax-H3-Image is under its own Community License, which asks for "
             "written authorization above 1M USD annual revenue or when hosting it for third "
             "parties. The pack's code (GPL-3.0) is unaffected.",

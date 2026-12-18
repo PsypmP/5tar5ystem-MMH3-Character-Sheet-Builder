@@ -67,12 +67,16 @@ from ..sheet_spec import (
     DEFAULT_CONTINUITY,
     DEFAULT_ENGINE,
     DEFAULT_IMAGE_MEDIUM_KIND,
+    DEFAULT_IMAGE_MEGAPIXELS,
     DEFAULT_REF_SCOPE,
+    DEFAULT_SAMPLER,
     DEFAULT_STEPS,
     ENGINE_IMAGE,
     ENGINE_VIDEO,
     ENGINES,
+    IMAGE_MAX_MEGAPIXELS,
     IMAGE_MEDIUMS,
+    IMAGE_MIN_MEGAPIXELS,
     continuity_plan,
     missing_outfit_note,
     parse_sheet_spec,
@@ -142,6 +146,24 @@ def resolve_engine_model(model: Any, image_model: Any, engine: str) -> tuple[Any
     return preferred, ""
 
 
+def resolve_engine_clip(clip: Any, image_clip: Any, engine: str) -> tuple[Any, str]:
+    """``(clip the selected engine encodes with, note)`` with fallback between sockets.
+
+    Both MiniMax H3 models take a Qwen3-VL ``minimax`` CLIP, so wiring only one socket still
+    works for both engines; wiring both ``image_clip`` and ``clip`` keeps separate text encoders
+    (e.g. int4 for Image, heretic/int8 for Video) isolated per engine.
+    """
+    want = ENGINE_IMAGE if str(engine) == ENGINE_IMAGE else ENGINE_VIDEO
+    preferred, other = (image_clip, clip) if want == ENGINE_IMAGE else (clip, image_clip)
+    if preferred is not None:
+        return preferred, ""
+    if other is not None:
+        fallback_name = "clip" if want == ENGINE_IMAGE else "image_clip"
+        own_name = "image_clip" if want == ENGINE_IMAGE else "clip"
+        return other, f"CLIP: '{own_name}' is unwired - using '{fallback_name}' for the {want} engine."
+    return None, ""
+
+
 def build_sheet_graph(
     graph: GraphBuilder,
     *,
@@ -158,7 +180,7 @@ def build_sheet_graph(
     shift_video: float = 12.0,
     shift_audio: float = 3.0,
     steps: int = DEFAULT_STEPS,
-    sampler_name: str = "res_multistep",
+    sampler_name: str = DEFAULT_SAMPLER,
     scheduler: str = "simple",
     export_video: bool = True,
     clip_fps: float = CLIP_FPS,
@@ -461,7 +483,7 @@ def build_one_pass_graph(
     shift_video: float = 12.0,
     shift_audio: float = 3.0,
     steps: int = DEFAULT_STEPS,
-    sampler_name: str = "res_multistep",
+    sampler_name: str = DEFAULT_SAMPLER,
     scheduler: str = "simple",
     seed: int = 42,
     ref_image_size: str = "match",
@@ -632,7 +654,7 @@ def build_suite_graph(
     shift_video: float = 12.0,
     shift_audio: float = 3.0,
     steps: int = DEFAULT_STEPS,
-    sampler_name: str = "res_multistep",
+    sampler_name: str = DEFAULT_SAMPLER,
     scheduler: str = "simple",
     cell_size: int | None = None,
     ref_image_size: str = "1024",
@@ -834,6 +856,27 @@ class MiniMaxH3CharacterSheet(io.ComfyNode):
                         "MODEL works here too, LoRAs included."
                     ),
                 ),
+                io.Vae.Input(
+                    "image_vae",
+                    display_name="Image VAE",
+                    optional=True,
+                    tooltip=(
+                        "MiniMax-H3-Image VAE (minimax_h3_image_vae_fp16.safetensors). Required "
+                        "by the image engine and ignored by the video engine: it is what anchors "
+                        "the reference pictures as latents - without it H3-Image only reads them "
+                        "through the text encoder."
+                    ),
+                ),
+                io.Clip.Input(
+                    "image_clip",
+                    display_name="Image CLIP",
+                    optional=True,
+                    tooltip=(
+                        "CLIPLoader type=minimax (Qwen3-VL) for the 'image' engine. Optional: "
+                        "if unwired, the node falls back to the 'clip' socket so a single CLIP "
+                        "loader can feed both engines."
+                    ),
+                ),
                 io.Model.Input(
                     "model",
                     display_name="Video model",
@@ -857,17 +900,12 @@ class MiniMaxH3CharacterSheet(io.ComfyNode):
                     tooltip="MiniMax H3 audio VAE (video engine; needed for audio references).",
                 ),
                 io.Clip.Input(
-                    "clip", display_name="CLIP (text encoder)", optional=True, tooltip="CLIPLoader type=minimax (qwen3vl) - both engines."
-                ),
-                io.Vae.Input(
-                    "image_vae",
-                    display_name="Image VAE",
+                    "clip",
+                    display_name="Video CLIP",
                     optional=True,
                     tooltip=(
-                        "MiniMax-H3-Image VAE (minimax_h3_image_vae_fp16.safetensors). Required "
-                        "by the image engine and ignored by the video engine: it is what anchors "
-                        "the reference pictures as latents - without it H3-Image only reads them "
-                        "through the text encoder."
+                        "CLIPLoader type=minimax (qwen3vl) for the 'video' engine (and shared "
+                        "fallback for the 'image' engine when 'image_clip' is unwired)."
                     ),
                 ),
                 io.String.Input(
@@ -917,16 +955,19 @@ class MiniMaxH3CharacterSheet(io.ComfyNode):
                     min=1,
                     max=200,
                     tooltip=(
-                        "Sampling steps per cell. 8 is what the community TURBO H3 checkpoints "
-                        "want for res_multistep/simple (their range is 6-8); a non-turbo "
-                        "checkpoint wants 20-30."
+                        "Sampling steps. MiniMax-H3-Image uses 6 distilled PDD steps (CFG 1, "
+                        "euler/simple). TURBO H3 video checkpoints want 8 steps with "
+                        "res_multistep/simple; a non-turbo video checkpoint wants 20-30."
                     ),
                 ),
                 io.Combo.Input(
                     "sampler_name",
                     options=list(comfy.samplers.KSampler.SAMPLERS),
-                    default="res_multistep",
-                    tooltip="Sampler used for every cell.",
+                    default=DEFAULT_SAMPLER,
+                    tooltip=(
+                        "Sampler. MiniMax-H3-Image uses 'euler' (with 'simple' scheduler at "
+                        "6 steps, CFG 1). Video TURBO checkpoints typically use 'res_multistep'."
+                    ),
                 ),
                 io.Combo.Input(
                     "scheduler",
@@ -1092,6 +1133,21 @@ class MiniMaxH3CharacterSheet(io.ComfyNode):
                         "reference photo as an illustration). Ignored by the video engine."
                     ),
                 ),
+                # Appended LAST on purpose (positional widgets_values): target resolution in
+                # megapixels for MiniMax-H3-Image (16 MP recommended native; 4-16 MP trained range).
+                io.Float.Input(
+                    "image_megapixels",
+                    default=DEFAULT_IMAGE_MEGAPIXELS,
+                    min=IMAGE_MIN_MEGAPIXELS,
+                    max=IMAGE_MAX_MEGAPIXELS,
+                    step=0.5,
+                    tooltip=(
+                        "Target resolution in megapixels for MiniMax-H3-Image (both one-pass "
+                        "sheet and per-cell stills), snapped to the 32px grid. Recommended "
+                        "native resolution is 16 MP (trained range 4-16 MP: e.g. 4896x3264 at "
+                        "3:2 or 4000x4000 at 1:1). Ignored by the video engine."
+                    ),
+                ),
             ],
             hidden=[io.Hidden.unique_id],
             outputs=[
@@ -1117,12 +1173,13 @@ class MiniMaxH3CharacterSheet(io.ComfyNode):
         clip: Any = None,
         image_vae: Any = None,
         image_model: Any = None,
+        image_clip: Any = None,
         sheet_data: str = "",
         output_name: str = "character_sheet",
         cell_size: int = DEFAULT_CELL_SIZE,
         frames_per_cell: int = 22,
         steps: int = DEFAULT_STEPS,
-        sampler_name: str = "res_multistep",
+        sampler_name: str = DEFAULT_SAMPLER,
         scheduler: str = "simple",
         seed: int = 42,
         shift_video: float = 12.0,
@@ -1144,6 +1201,7 @@ class MiniMaxH3CharacterSheet(io.ComfyNode):
         single_pass: bool = True,
         engine: str = DEFAULT_ENGINE,
         image_medium: str = IMAGE_MEDIUMS[DEFAULT_IMAGE_MEDIUM_KIND],
+        image_megapixels: float = DEFAULT_IMAGE_MEGAPIXELS,
     ) -> io.NodeOutput:
         apply_verbose(verbose_logging)
         # A tokenised output name ("%date:hhmmss%") is expanded here, once, so the
@@ -1170,6 +1228,7 @@ class MiniMaxH3CharacterSheet(io.ComfyNode):
                 "single_pass": single_pass,
                 "engine": engine,
                 "image_medium": image_medium,
+                "image_megapixels": image_megapixels,
             },
         )
         # The sockets are optional so their ORDER can be chosen (see define_schema); what a
@@ -1180,10 +1239,12 @@ class MiniMaxH3CharacterSheet(io.ComfyNode):
                 "(minimax_h3_image_pruned_*.safetensors) or 'model' for the video engine "
                 "(minimax_h3_*.safetensors)."
             )
+        clip, clip_note = resolve_engine_clip(clip, image_clip, spec.render.engine)
         if clip is None:
+            target_socket = "image_clip" if spec.render.engine == ENGINE_IMAGE else "clip"
             raise ValueError(
-                "Wire the text encoder to 'clip': CLIPLoader with type=minimax "
-                "(qwen3vl_32b_minimax_h3_*.safetensors). Both engines read it."
+                f"Wire the text encoder to '{target_socket}' (or 'clip'): CLIPLoader with "
+                "type=minimax (qwen3vl_32b_minimax_h3_*.safetensors)."
             )
         if spec.render.engine == ENGINE_IMAGE and image_vae is None:
             raise ValueError(
@@ -1359,6 +1420,8 @@ class MiniMaxH3CharacterSheet(io.ComfyNode):
             )
         if model_note:
             note_lines.append(model_note)
+        if clip_note:
+            note_lines.append(clip_note)
         # A reference set gap, not a failure: nothing in this run says what the person wears.
         # Said once, where the rest of the run's "why does it look like that" lines live.
         outfit_note = missing_outfit_note(spec)
@@ -1525,6 +1588,8 @@ def _spec_from_widgets(sheet_data: Any, widgets: dict[str, Any]):
     # is where it is edited. Only the image engine reads it (see sheet_spec.medium_clause).
     if widgets.get("image_medium") is not None:
         render_payload["imageMedium"] = str(widgets["image_medium"] or "")
+    if widgets.get("image_megapixels") is not None:
+        render_payload["imageMegapixels"] = float(widgets["image_megapixels"])
 
     spec = parse_sheet_spec(payload)
     spec.warnings = drop_empty_payload_warning(spec.warnings)
@@ -1549,6 +1614,10 @@ def _spec_from_widgets(sheet_data: Any, widgets: dict[str, Any]):
     # writes the knob, and a headless run can say it in sheet_data.
     if widgets.get("single_pass") is not None:
         spec.render.single_pass = bool(widgets["single_pass"])
+    if widgets.get("image_megapixels") is not None:
+        spec.render.image_megapixels = min(
+            IMAGE_MAX_MEGAPIXELS, max(IMAGE_MIN_MEGAPIXELS, float(widgets["image_megapixels"]))
+        )
     spec.render.engine = engine
     if len(spec.cells) > _MAX_WIDGET_CELLS:
         spec.cells = spec.cells[:_MAX_WIDGET_CELLS]

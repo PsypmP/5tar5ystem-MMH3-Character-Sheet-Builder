@@ -48,7 +48,14 @@ from . import face_blur, lora_library, sheet_media, sheet_spec, sheet_store, use
 from . import planner as sheet_planner
 from .help import help_payload
 from .knobs import KNOB_COLUMNS, KNOB_GROUPS, knob_groups, knob_list
-from .presets import DEFAULT_LAYOUT_ID, DEFAULT_PRESET_ID, PRESET_KINDS, preset_list, resolution_list
+from .presets import (
+    DEFAULT_LAYOUT_ID,
+    DEFAULT_PRESET_ID,
+    PRESET_KINDS,
+    image_resolution_list,
+    preset_list,
+    resolution_list,
+)
 from .user_presets import delete_preset, save_preset
 from .sheet_store import SheetStore
 
@@ -243,6 +250,7 @@ async def sheet_action(request):
                 "default": DEFAULT_PRESET_ID,
                 "defaultLayout": DEFAULT_LAYOUT_ID,
                 "resolutions": resolution_list(),
+                "imageResolutions": image_resolution_list(),
                 "store": str(user_presets.store_path()),
             }
         )
@@ -496,7 +504,7 @@ def _plan_response(body: dict[str, Any]) -> web.Response:
         pass
     try:
         spec = sheet_spec.parse_sheet_spec(payload)
-        items = sheet_planner.cell_work_items(spec, **options)
+        items = sheet_planner.cell_work_items(spec, engine=spec.render.engine, **options)
     except Exception as exc:  # noqa: BLE001 - a bad payload is a message, not a crash
         return _json_error(f"plan failed: {exc}")
     # Which of a cell's references will be handed over blurred (see face_blur): the

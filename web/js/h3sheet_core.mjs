@@ -446,7 +446,7 @@ export const KNOB_COLUMNS = 3;
  * build makes that a glance instead of an investigation; a test keeps it in step with the
  * import, so bumping one without the other fails the suite rather than confusing a user.
  */
-export const PANEL_BUILD = "h3sheet_v96";
+export const PANEL_BUILD = "h3sheet_v97";
 
 /**
  * The pack's own sample render, shown in a fresh node's reference canvas (see canvasCard).
@@ -579,8 +579,28 @@ export const RESOLUTION_FALLBACK = [
       hint: "a 3:2 sheet renders 3264x2176 (~7.1 MP, ~14k tokens): the 32 GB tier" },
 ];
 
+export const IMAGE_RESOLUTION_FALLBACK = [
+    { key: "4mp", label: "4 MP", megapixels: 4.0, sheetShortEdge: 1440,
+      hint: "minimum trained size (~2016x2016 at 1:1, 2464x1632 at 3:2) - fastest / 16 GB VRAM" },
+    { key: "8mp", label: "8 MP", megapixels: 8.0, sheetShortEdge: 1792,
+      hint: "balanced size (~2816x2816 at 1:1, 3456x2304 at 3:2) - comfortable at 24 GB" },
+    { key: "16mp", label: "16 MP", megapixels: 16.0, sheetShortEdge: 2176,
+      hint: "recommended native resolution (~4000x4000 at 1:1, 4896x3264 at 3:2)" },
+];
+
+function isImageEngineFor(state, widgets) {
+    const raw = String(widgets?.engine ?? state?.knobValues?.engine ?? "").trim().toLowerCase();
+    if (raw === "video" || raw === "image") return raw === "image";
+    return true;
+}
+
 /** The chips' table: the backend's when it has answered, the panel's own copy otherwise. */
-export function resolutionChoices(state) {
+export function resolutionChoices(state, widgets = null) {
+    const target = widgets || state?.knobValues;
+    if (isImageEngineFor(state, target)) {
+        const imgList = Array.isArray(state?.imageResolutions) ? state.imageResolutions : [];
+        return imgList.filter((entry) => entry && entry.key).length ? imgList : IMAGE_RESOLUTION_FALLBACK;
+    }
     const list = Array.isArray(state?.resolutions) ? state.resolutions : [];
     return list.filter((entry) => entry && entry.key).length ? list : RESOLUTION_FALLBACK;
 }
@@ -600,7 +620,12 @@ export function resolution(state) {
  * to the guidance ceiling for anything nobody chose.
  */
 export function resolutionKeyFor(state, widgets) {
-    const choices = resolutionChoices(state);
+    const choices = resolutionChoices(state, widgets);
+    if (isImageEngineFor(state, widgets)) {
+        const mp = Number(widgets?.image_megapixels ?? 16);
+        const match = choices.find((entry) => Math.abs(Number(entry.megapixels) - mp) < 0.05);
+        return match ? String(match.key) : "";
+    }
     const sheet = Number(widgets?.sheet_short_edge);
     const cell = Number(widgets?.cell_size);
     const match = choices.find((entry) => Number(entry.sheetShortEdge) === sheet
@@ -608,10 +633,15 @@ export function resolutionKeyFor(state, widgets) {
     return match ? String(match.key) : "";
 }
 
-/** ``"1632px sheet · 1024px cells"``, or the Custom reading when nothing matches. */
+/** ``"16 MP"`` / ``"1632px sheet · 1024px cells"``, or the Custom reading when nothing matches. */
 export function resolutionLabel(state, widgets) {
     const key = resolutionKeyFor(state, widgets);
-    const choice = resolutionChoices(state).find((entry) => String(entry.key) === key);
+    const choice = resolutionChoices(state, widgets).find((entry) => String(entry.key) === key);
+    if (isImageEngineFor(state, widgets)) {
+        if (choice) return `${choice.label}`;
+        const mp = Number(widgets?.image_megapixels);
+        return `Custom: ${Number.isFinite(mp) && mp > 0 ? mp : "?"} MP`;
+    }
     if (choice) {
         return `${choice.sheetShortEdge}px sheet · ${choice.cellShortEdge}px cells`;
     }
@@ -2534,6 +2564,7 @@ export function readState(payload) {
         suite: Array.isArray(data.render?.suite) ? [...data.render.suite] : [],
         // The chips' table, filled from the presets route (see resolutionChoices for the fallback).
         resolutions: [],
+        imageResolutions: [],
         // Whether the node keeps its own knob rows or lets the panel draw them.
         compactKnobs: data?.ui?.compactKnobs !== false,
         // How big ComfyUI's own output previews under the panel may be.
@@ -2594,6 +2625,10 @@ export function toPayload(state) {
     // Which resolution chip is chosen - derived from the node's own sizes, so a hand-typed size
     // reads as Custom ("") and the guidance ceiling applies again (see one_pass.one_pass_budget).
     payload.render.resolution = resolutionKeyFor(state, state.knobValues);
+    if (state?.knobValues?.engine) payload.render.engine = String(state.knobValues.engine);
+    if (Number.isFinite(Number(state?.knobValues?.image_megapixels))) {
+        payload.render.imageMegapixels = Number(state.knobValues.image_megapixels);
+    }
     // The preset ids ride along so a saved workflow can say how the settings started.
     if (String(state?.presetId || "").trim()) payload.render.preset = String(state.presetId).trim();
     if (String(state?.layoutPreset || "").trim()) {
@@ -3065,21 +3100,38 @@ export function buildSheetInterface({ state, hooks = {} }) {
     async function applyEngine(choice) {
         const value = String(choice || "").trim().toLowerCase();
         if (!ENGINE_LABELS[value] || value === engineNow()) return;
-        state.knobValues = { ...(state.knobValues || {}), engine: value };
+        const prev = state.knobValues || {};
+        const updates = { engine: value };
+        if (value === "image") {
+            updates.steps = 6;
+            updates.sampler_name = "euler";
+            updates.scheduler = "simple";
+            if (!Number.isFinite(Number(prev.image_megapixels)) || Number(prev.image_megapixels) <= 0) {
+                updates.image_megapixels = 16.0;
+            }
+        } else if (value === "video") {
+            if (Number(prev.steps) === 6 && String(prev.sampler_name || "") === "euler") {
+                updates.steps = 8;
+                updates.sampler_name = "res_multistep";
+                updates.scheduler = "simple";
+            }
+        }
+        state.knobValues = { ...prev, ...updates };
         try {
-            await hooks.applyWidgets?.({ engine: value });
+            await hooks.applyWidgets?.(updates);
         } catch (error) {
             notify(`engine partly applied: ${error.message}`);
         }
-        // The Settings grid draws this same knob, so it has to re-read it or the panel would
-        // show an engine the render is not using.
+        // The Settings grid and resolution chips depend on the engine, so rebuild them now.
         syncSettings();
+        fillResolutions();
         persist();
         renderEngineSwitch();
+        syncStepsChip();
         await refreshPlan();
         notify(value === "image"
-            ? "engine: image - MiniMax-H3-Image stills; wire image_vae, and clips/audio go away"
-            : "engine: video - H3 ref2va; clips, audio and video references are back");
+            ? "engine: image - MiniMax-H3-Image (16 MP rec, 6 steps, CFG 1, euler/simple)"
+            : "engine: video - H3 ref2va (8 steps, res_multistep/simple; clips, audio & video refs)");
     }
 
     // ------------------------------------------------------------- header
@@ -3411,6 +3463,8 @@ export function buildSheetInterface({ state, hooks = {} }) {
     }
 
     /** The header's fact: the sheet being drawn, and the sizes it will be drawn at. */
+    let resBuiltEngine = "";
+
     function syncHeaderStatus() {
         const layout = (presetList || []).find((item) => item.id === String(state.layoutPreset || ""));
         const cells = state.cells?.length || 0;
@@ -3420,7 +3474,7 @@ export function buildSheetInterface({ state, hooks = {} }) {
         // The label of the card that is lit, or "Custom" when the sizes were typed by hand: the
         // header is one line, and the numbers themselves are on the cards below it.
         const active = resolutionKeyFor(state, state.knobValues);
-        const choice = resolutionChoices(state).find((entry) => String(entry.key) === active);
+        const choice = resolutionChoices(state, state.knobValues).find((entry) => String(entry.key) === active);
         const size = choice ? String(choice.label) : "Custom";
         headerStatus.textContent = [what, size].filter(Boolean).join(" · ");
     }
@@ -3432,43 +3486,61 @@ export function buildSheetInterface({ state, hooks = {} }) {
             node.classList.toggle("is-active", on);
             node.setAttribute("aria-pressed", on ? "true" : "false");
         }
-        const choice = resolutionChoices(state).find((entry) => String(entry.key) === active);
+        const choice = resolutionChoices(state, state.knobValues).find((entry) => String(entry.key) === active);
         resNote.textContent = resolutionLabel(state, state.knobValues)
             + (choice && choice.hint ? ` — ${choice.hint}` : "");
         syncHeaderStatus();
     }
 
-    function fillResolutions(list) {
-        const choices = Array.isArray(list) && list.filter((entry) => entry?.key).length
-            ? list
-            : RESOLUTION_FALLBACK;
-        // Kept on the state so every reader (the chips, the payload, a test) sees one table.
-        state.resolutions = choices;
+    function fillResolutions(list = undefined, imageList = undefined) {
+        if (list !== undefined) {
+            state.resolutions = Array.isArray(list) && list.filter((entry) => entry?.key).length
+                ? list
+                : RESOLUTION_FALLBACK;
+        }
+        if (imageList !== undefined) {
+            state.imageResolutions = Array.isArray(imageList) && imageList.filter((entry) => entry?.key).length
+                ? imageList
+                : IMAGE_RESOLUTION_FALLBACK;
+        }
+        const activeEngine = engineNow();
+        resBuiltEngine = activeEngine;
+        const choices = resolutionChoices(state, state.knobValues);
         resButtons.clear();
-        // No label on this row: the three cards say what they are ("1080p / 1088px sheet /
-        // 1024px cells"), and a word plus a 96px gap on the left was eating a third of the row
-        // and pushing the sizes into a corner.
         resRow.replaceChildren();
         for (const choice of choices) {
-            // A card rather than a chip: the proposal puts the numbers ON the size, so the
-            // price of 4K is legible without hovering anything.
             const node = button("", () => applyResolution(choice));
             node.classList.add("mmx-rescard");
             node.dataset.resolution = choice.key;
             node.setAttribute("aria-pressed", "false");
-            node.title = `${choice.sheetShortEdge}px sheet and ${choice.cellShortEdge}px cells`
-                + (choice.hint ? ` — ${choice.hint}` : "");
-            node.append(
-                element("span", { className: "mmx-rescard__label", textContent: String(choice.label) }),
-                element("span", {
-                    className: "mmx-rescard__size",
-                    textContent: `${choice.sheetShortEdge}px sheet`,
-                }),
-                element("span", {
-                    className: "mmx-rescard__cells",
-                    textContent: `${choice.cellShortEdge}px cells`,
-                }),
-            );
+            if (activeEngine === "image") {
+                node.title = `${choice.label}` + (choice.hint ? ` — ${choice.hint}` : "");
+                node.append(
+                    element("span", { className: "mmx-rescard__label", textContent: String(choice.label) }),
+                    element("span", {
+                        className: "mmx-rescard__size",
+                        textContent: choice.megapixels === 16 ? "recommended" : (choice.megapixels === 4 ? "min trained" : "balanced"),
+                    }),
+                    element("span", {
+                        className: "mmx-rescard__cells",
+                        textContent: `${choice.sheetShortEdge}px grid`,
+                    }),
+                );
+            } else {
+                node.title = `${choice.sheetShortEdge}px sheet and ${choice.cellShortEdge}px cells`
+                    + (choice.hint ? ` — ${choice.hint}` : "");
+                node.append(
+                    element("span", { className: "mmx-rescard__label", textContent: String(choice.label) }),
+                    element("span", {
+                        className: "mmx-rescard__size",
+                        textContent: `${choice.sheetShortEdge}px sheet`,
+                    }),
+                    element("span", {
+                        className: "mmx-rescard__cells",
+                        textContent: `${choice.cellShortEdge}px cells`,
+                    }),
+                );
+            }
             resButtons.set(String(choice.key), node);
             resRow.append(node);
         }
@@ -3478,11 +3550,13 @@ export function buildSheetInterface({ state, hooks = {} }) {
     }
 
     async function applyResolution(choice) {
+        const activeEngine = engineNow();
+        const updates = activeEngine === "image"
+            ? { image_megapixels: choice.megapixels, sheet_short_edge: choice.sheetShortEdge }
+            : { sheet_short_edge: choice.sheetShortEdge, cell_size: choice.cellShortEdge };
+        state.knobValues = { ...(state.knobValues || {}), ...updates };
         try {
-            await hooks.applyWidgets?.({
-                sheet_short_edge: choice.sheetShortEdge,
-                cell_size: choice.cellShortEdge,
-            });
+            await hooks.applyWidgets?.(updates);
         } catch (error) {
             notify(`resolution partly applied: ${error.message}`);
         }
@@ -3492,8 +3566,9 @@ export function buildSheetInterface({ state, hooks = {} }) {
         persist();
         renderResolutions();
         await refreshPlan();
-        notify(`resolution: ${choice.label} — ${choice.sheetShortEdge}px sheet, `
-            + `${choice.cellShortEdge}px cells`);
+        notify(activeEngine === "image"
+            ? `resolution: ${choice.label} (${choice.hint || "MiniMax-H3-Image"})`
+            : `resolution: ${choice.label} — ${choice.sheetShortEdge}px sheet, ${choice.cellShortEdge}px cells`);
     }
 
     // -------------------------------------------------------------- presets
@@ -3902,6 +3977,11 @@ export function buildSheetInterface({ state, hooks = {} }) {
         // The node's knobs: the preset's widget group plus its sheet group, mapped onto the
         // widgets that carry layout (which the panel does not own).
         const widgets = { ...knobs, ...(entry.widgets || {}) };
+        if (engineNow() === "video" && kind === "quality") {
+            delete widgets.steps;
+            delete widgets.sampler_name;
+            delete widgets.image_megapixels;
+        }
         const sheet = entry.sheet || {};
         if (sheet.layout) widgets.sheet_layout = sheet.layout;
         if (sheet.columns) widgets.sheet_columns = sheet.columns;
@@ -4099,6 +4179,11 @@ export function buildSheetInterface({ state, hooks = {} }) {
 
     /** The chip reads the node's own steps knob, so it can never disagree with the render. */
     function syncStepsChip() {
+        if (engineNow() === "image") {
+            stepsChip.textContent = "6 steps · CFG 1";
+            stepsChip.title = "MiniMax-H3-Image recipe: 6 distilled PDD steps, CFG 1, euler/simple";
+            return;
+        }
         const raw = Number(state.knobValues?.steps);
         const known = Number.isFinite(raw);
         stepsChip.textContent = known ? `${raw} steps` : "steps";
@@ -4116,7 +4201,7 @@ export function buildSheetInterface({ state, hooks = {} }) {
         Promise.resolve(hooks.listPresets())
             .then((data) => {
                 presetsStore = String(data?.store || "");
-                fillResolutions(data?.resolutions);
+                fillResolutions(data?.resolutions, data?.imageResolutions);
                 fillPresets(data?.presets, String(state.presetId || ""));
                 // Asked for AFTER the rails exist, and its answer re-renders them with art.
                 return typeof hooks.listGallery === "function" ? hooks.listGallery() : null;
@@ -4316,9 +4401,19 @@ export function buildSheetInterface({ state, hooks = {} }) {
             hooks.applyWidgets?.({ [knob.name]: value });
             // Two knobs are drawn twice (the engine and the medium are on the main tab as well),
             // so a change here has to reach that copy - no re-read of the node, just a redraw.
-            if (knob.name === "engine" || knob.name === "image_medium") {
+            if (knob.name === "engine") {
+                syncSettings();
+                fillResolutions();
                 renderEngineSwitch();
                 renderMediumField();
+                syncStepsChip();
+            } else if (knob.name === "image_medium") {
+                renderEngineSwitch();
+                renderMediumField();
+            } else if (knob.name === "image_megapixels" || knob.name === "sheet_short_edge" || knob.name === "cell_size") {
+                renderResolutions();
+            } else if (knob.name === "steps") {
+                syncStepsChip();
             }
             notify(`${knob.label || knob.name}: ${value === true ? "on" : value === false ? "off" : value}`);
         };
@@ -4453,19 +4548,27 @@ export function buildSheetInterface({ state, hooks = {} }) {
     function renderSettings() {
         knobFields.clear();
         settingsHost.replaceChildren();
+        const activeEngine = engineNow();
         let total = 0;
+        let hiddenCount = 0;
         for (const group of knobGroups) {
+            const visibleKnobs = (group.knobs || []).filter((knob) => {
+                const engines = Array.isArray(knob.engines) ? knob.engines : [];
+                return !engines.length || engines.includes(activeEngine);
+            });
+            hiddenCount += (group.knobs || []).length - visibleKnobs.length;
+            if (!visibleKnobs.length) continue;
             const section = element("div", { className: "mmx-knob-group" });
             section.dataset.group = group.group;
             // The title is a shape you can scan (a bold word plus how many fields are under it)
             // rather than a sentence about the group.
             const title = element("div", { className: "mmx-knob-group__title" }, {}, [
                 element("span", { textContent: group.group }),
-                element("span", { className: "mmx-badge", textContent: String(group.knobs.length) }),
+                element("span", { className: "mmx-badge", textContent: String(visibleKnobs.length) }),
             ]);
             section.append(title);
             const body = element("div", { className: "mmx-knob-rows" });
-            for (const row of knobRows(group.knobs)) {
+            for (const row of knobRows(visibleKnobs)) {
                 const grid = element("div", { className: "mmx-knob-grid" }, {
                     gridTemplateColumns: `repeat(${knobColumns}, minmax(0, 1fr))`,
                 });
@@ -4481,8 +4584,11 @@ export function buildSheetInterface({ state, hooks = {} }) {
             settingsHost.append(section);
         }
         // One line of fact; the explanation of WHY the grid exists lives on it as a tooltip.
+        const hiddenNote = hiddenCount
+            ? ` (${hiddenCount} ${activeEngine === "image" ? "video-only" : "image-only"} hidden)`
+            : "";
         settingsNote.textContent = total
-            ? `${total} knob(s) · ${knobColumns} columns`
+            ? `${total} ${activeEngine} knob(s) · ${knobColumns} columns${hiddenNote}`
             : "no knobs reported by the node.";
         settingsNote.title = total
             ? "The same values the node renders with, in " + knobColumns + " columns instead of "
@@ -4505,10 +4611,15 @@ export function buildSheetInterface({ state, hooks = {} }) {
         }));
         compactBox.checked = compactKnobs(state);
         renderSettings();
-        // The chips read the node's own sizes, so a size typed in this grid turns them to Custom.
-        renderResolutions();
+        // The chips read the node's own sizes and engine, so rebuild them if the engine changed.
+        if (resBuiltEngine && resBuiltEngine !== engineNow()) {
+            fillResolutions();
+        } else {
+            renderResolutions();
+        }
         renderEngineSwitch();
         renderMediumField();
+        syncStepsChip();
         return state.knobValues;
     }
 

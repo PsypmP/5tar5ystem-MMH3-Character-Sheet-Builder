@@ -40,7 +40,10 @@ import numpy as np
 
 from .sheet_layout import layout_rects, sheet_canvas_size
 from .sheet_spec import (
+    DEFAULT_IMAGE_MEGAPIXELS,
     ENGINE_IMAGE,
+    IMAGE_RECOMMENDED_MAX_MP,
+    IMAGE_RECOMMENDED_MIN_MP,
     ONE_PASS_ALIGN,
     ONE_PASS_FRAMES,
     ONE_PASS_MAX_PIXELS,
@@ -50,6 +53,7 @@ from .sheet_spec import (
     align_h3_frames,
     build_sheet_prompt,
     describe_background,
+    megapixels_size,
 )
 
 log = logging.getLogger("H3-Character-Sheet.onepass")
@@ -101,7 +105,13 @@ def one_pass_size(spec: SheetSpec) -> tuple[int, int]:
     width, height = sheet_canvas_size(spec.layout)
     width, height = align_one_pass_edge(width), align_one_pass_edge(height)
     if spec.render.engine == ENGINE_IMAGE:
-        return _image_canvas(width, height)
+        mp = float(getattr(spec.render, "image_megapixels", DEFAULT_IMAGE_MEGAPIXELS) or DEFAULT_IMAGE_MEGAPIXELS)
+        return megapixels_size(
+            mp,
+            spec.layout.aspect,
+            align=ONE_PASS_ALIGN,
+            min_edge=MIN_ONE_PASS_EDGE,
+        )
     budget = one_pass_budget(spec)
     if budget <= 0 or width * height <= budget:
         return width, height
@@ -167,11 +177,17 @@ def one_pass_plan(spec: SheetSpec) -> dict[str, Any]:
             "One-pass render has no cells to describe - the sheet would be a picture of nothing."
         )
     if spec.render.engine == ENGINE_IMAGE:
+        mp = float(getattr(spec.render, "image_megapixels", DEFAULT_IMAGE_MEGAPIXELS) or DEFAULT_IMAGE_MEGAPIXELS)
         notes.append(
-            f"H3-Image engine: one still at {width}x{height} ({pixels / 1_000_000:.1f} MP) in 6 "
-            "steps at CFG 1 with euler/simple - the checkpoint's own recipe. It renders no clip "
-            "and no audio, and the steps/sampler/scheduler/shift widgets do not apply."
+            f"H3-Image engine: one still at {width}x{height} ({pixels / 1_000_000:.1f} MP, "
+            f"target {mp:g} MP) in 6 steps at CFG 1 with euler/simple - the checkpoint's own "
+            "recipe. It renders no clip and no audio, and the shift/frames widgets do not apply."
         )
+        if mp < IMAGE_RECOMMENDED_MIN_MP or mp > IMAGE_RECOMMENDED_MAX_MP + 0.8:
+            warnings.append(
+                f"image_megapixels={mp:g} MP is outside MiniMax-H3-Image's trained 4-16 MP "
+                "window (16 MP is recommended)."
+            )
         ignored = [ref for ref in spec.refs if ref.enabled and ref.kind != "picture"]
         if ignored:
             warnings.append(

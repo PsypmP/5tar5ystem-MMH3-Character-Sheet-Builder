@@ -38,7 +38,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .sheet_spec import DEFAULT_STEPS, RESOLUTION_CHOICES
+from .sheet_spec import (
+    DEFAULT_IMAGE_MEGAPIXELS,
+    DEFAULT_SAMPLER,
+    DEFAULT_STEPS,
+    IMAGE_RESOLUTION_CHOICES,
+    RESOLUTION_CHOICES,
+)
 
 #: The quality preset a fresh node behaves like (the pack's own defaults, spelled out).
 DEFAULT_PRESET_ID = "balanced"
@@ -109,8 +115,9 @@ class SheetPreset:
 _BASE_WIDGETS: dict[str, Any] = {
     "frames_per_cell": 22,
     "steps": DEFAULT_STEPS,
-    "sampler_name": "res_multistep",
+    "sampler_name": DEFAULT_SAMPLER,
     "scheduler": "simple",
+    "image_megapixels": DEFAULT_IMAGE_MEGAPIXELS,
     "ref_image_size": "match",
     "ref_scope": "per framing",
     "continuity": "off",
@@ -150,6 +157,12 @@ _RESOLUTION_HINTS: dict[str, str] = {
     "1440p": "a 3:2 sheet renders 2160x1440 (~3.1 MP, ~6k tokens): comfortable at 24 GB",
     "4k": "a 3:2 sheet renders 3264x2176 (~7.1 MP, ~14k tokens): the 32 GB tier - and still "
           "cheaper than ONE 2048px cell rendered at 22 frames (~18k)",
+}
+
+_IMAGE_RESOLUTION_HINTS: dict[str, str] = {
+    "4mp": "minimum trained size (~2016x2016 at 1:1, 2464x1632 at 3:2) - fastest / 16 GB VRAM",
+    "8mp": "balanced size (~2816x2816 at 1:1, 3456x2304 at 3:2) - comfortable at 24 GB",
+    "16mp": "recommended native resolution (~4000x4000 at 1:1, 4896x3264 at 3:2)",
 }
 
 
@@ -408,6 +421,20 @@ def resolution_list() -> list[dict[str, Any]]:
     ]
 
 
+def image_resolution_list() -> list[dict[str, Any]]:
+    """The Image-engine megapixel presets for the panel's resolution chips."""
+    return [
+        {
+            "key": key,
+            "label": label,
+            "megapixels": float(megapixels),
+            "sheetShortEdge": short_edge,
+            "hint": _IMAGE_RESOLUTION_HINTS.get(key, ""),
+        }
+        for key, label, megapixels, short_edge in IMAGE_RESOLUTION_CHOICES
+    ]
+
+
 def apply_to_payload(payload: dict[str, Any], preset_id: Any) -> dict[str, Any]:
     """Merge a preset into a panel payload: ``render``/``sheet`` keys plus its ticks.
 
@@ -455,6 +482,7 @@ __all__ = [
     "SheetPreset",
     "all_presets",
     "apply_to_payload",
+    "image_resolution_list",
     "preset_by_id",
     "preset_list",
     "presets_by_kind",
