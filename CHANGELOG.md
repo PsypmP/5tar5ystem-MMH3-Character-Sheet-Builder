@@ -4,6 +4,57 @@ All notable changes to **5tar5ystem MMH3 Character Sheet Builder** are recorded 
 follows [semantic versioning](https://semver.org/): the node type (`MiniMaxH3CharacterSheet`) and
 the payload contract are what "breaking" refers to, not the panel's layout.
 
+## [3.1.0] - 2026-12-18 (PsypmP fork)
+
+**The image engine is now configured as an image model, not as a video one.** In 3.0 the Image
+engine already ran MiniMax-H3-Image's own recipe inside the graph, but every setting the user saw
+(8 steps, `res_multistep`, frames, shifts, the 1080p / 1440p / 4K chips, cell size) was the video
+model's. 3.1 gives the Image engine its own controls and defaults and hides the video-only ones.
+
+### Added
+
+* **`image_megapixels` widget (default 16.0 MP, range 1-20, step 0.5)** - the Image engine is sized
+  by its target area, as MiniMax-H3-Image is trained: ~16 MP native, working range 4-16 MP.
+  Both modes use it: the one-pass canvas and every per-cell still are computed from the area and
+  the aspect ratio and snapped to the 32 px grid (16 MP: 4896x3264 at 3:2, 3456x4608 at 3:4;
+  4 MP: 2464x1632 at 3:2). Appended as the LAST widget, so saved workflows keep their positional
+  `widgets_values`. The payload carries it as `render.imageMegapixels`.
+* **`4 MP / 8 MP / 16 MP` resolution cards** in the panel while the engine is *image* (the
+  1080p / 1440p / 4K cards stay for *video*). The route `presets` serves them as `imageResolutions`.
+* **`image_clip` socket (Image CLIP) next to `image_model` / `image_vae`**, so each engine can have
+  its own text encoder (for example an int4 Qwen3-VL for Image and a heretic/int8 one for Video).
+  `clip` is now labelled *Video CLIP*. `resolve_engine_clip` falls back to the other socket when only
+  one is wired, so existing workflows (only `clip`) keep working, and the report says which one ran.
+* `megapixels_size()` and `IMAGE_RESOLUTION_CHOICES` in `sheet_spec`; `image_resolution_list()` in
+  `presets`.
+
+### Changed
+
+* **Image defaults**: a fresh node (and a payload with `engine: image`) now has `steps = 6`,
+  `sampler_name = euler`, `scheduler = simple`, `image_megapixels = 16` - the checkpoint's recipe
+  (CFG 1, PDD sigma grid, no sigma shift). Video payloads keep 8 / `res_multistep` / `simple`.
+  Switching the engine chip rewrites those three knobs to the other engine's recipe.
+* **Settings tab is engine-aware**: video-only knobs (cell size, frames, shift video/audio, reference
+  size, continuation, export clips) are hidden for *image*, image-only ones (megapixels, medium) are
+  hidden for *video*. The steps chip reads `6 steps · CFG 1` on the image engine.
+* **Per-cell image stills** are sized from `image_megapixels` instead of `cell_size`; the work
+  summary reports stills and megapixels instead of frames, continuation and clips.
+* The `plan` route passes the spec's engine to the planner, so the Prompt tab shows image-engine
+  prompts and sizes.
+* Shipped example workflow: image checkpoint on `image_model`, its VAE on `image_vae`, steps 6 /
+  `euler`, `image_megapixels` 16, sockets re-linked in the new order.
+* Panel build `h3sheet_v97`. Help tab and README describe the megapixel control and the new sockets.
+
+### Notes
+
+* The graph itself is unchanged: the image engine already ignored the steps / sampler / shift
+  widgets and used 6 steps, CFG 1, euler/simple. What changed is what the user is shown, the defaults,
+  and how the canvas is sized.
+* Verified: 149 Python tests passed (knobs, presets, planner, example workflow, image engine,
+  one-pass, graph, routes; run through the ComfyUI embedded interpreter with a minimal `pytest`
+  stand-in), JS syntax check and the resolution helpers for both engines. The jsdom suite was not run
+  (the `jsdom` dependency is not installed here).
+
 ## [3.0.0] - 2026-12-01
 
 **The image engine, and it is the default.** MiniMax-H3-Image draws the sheet now: one ~16 MP

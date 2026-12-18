@@ -4,7 +4,12 @@
 **License**: GPL-3.0 · **ComfyUI node**: `MiniMaxH3CharacterSheet` · **Installs as**: a custom-node
 folder (any name), typically `ComfyUI-H3-Character-Sheet` · **ComfyUI**: 0.45+ for the image engine
 
-**Version 3.0** · [`CHANGELOG.md`](CHANGELOG.md) ·
+> **Fork notice.** This is [PsypmP's fork](https://github.com/PsypmP/5tar5ystem-MMH3-Character-Sheet-Builder)
+> of the original pack by The5toryofthe5ecret5tar5ystem (GPL-3.0). It adds proper MiniMax-H3-Image
+> settings (megapixels, 6-step defaults, a separate Image CLIP) - see *What's new in 3.1* below and
+> [`CHANGELOG.md`](CHANGELOG.md). All credit for the pack itself belongs to the original author.
+
+**Version 3.1 (fork)** · [`CHANGELOG.md`](CHANGELOG.md) ·
 [releases](https://github.com/The5toryofthe5ecret5tar5ystem/5tar5ystem-MMH3-Character-Sheet-Builder/releases) ·
 public writeup: [`docs/civitai-v3.0.md`](docs/civitai-v3.0.md) ·
 example workflow: [`5tar5ystem MMH3 Character Sheet + RefMod Builder v3.0.json`](example_workflows/5tar5ystem%20MMH3%20Character%20Sheet%20%2B%20RefMod%20Builder%20v3.0.json)
@@ -17,6 +22,24 @@ composited sheet - plus every panel as its own image, and a RefMod bundle (appea
 if you want one. Two engines live in the same node: **H3-Image** for stills at about 16 MP (the
 default), and the **H3 video** model for clips, generated audio and video references. One switch in
 the panel header decides which one renders; wire both checkpoints and the switch is all you touch.
+
+## What's new in 3.1 (this fork)
+
+The Image engine is now configured like an image model instead of a video one:
+
+* **Megapixels, not frames.** New `image_megapixels` widget (default **16 MP**, trained range
+  4-16 MP). One-pass and per-cell stills are sized from it and snapped to the 32 px grid
+  (16 MP = 4896x3264 at 3:2, 3456x4608 at 3:4). The panel shows **4 MP / 8 MP / 16 MP** cards for
+  the Image engine and keeps **1080p / 1440p / 4K** for Video.
+* **Image defaults.** `steps 6`, `euler`, `simple`, CFG 1, `image_megapixels 16`; Video keeps
+  `8 / res_multistep / simple`. Switching the Video/Image chip swaps these recipes.
+* **Engine-aware Settings.** Video-only knobs (frames, cell size, shifts, reference size,
+  continuation, clip export) are hidden on Image; Megapixels and Medium are hidden on Video.
+* **Separate CLIPs.** New `image_clip` socket next to `image_model` / `image_vae`; `clip` is now the
+  *Video CLIP*. If only one is wired, it serves both engines.
+
+Existing workflows keep working: the new widget is appended last, and a lone `clip` socket is
+still used by both engines.
 
 ## What's new in 3.0
 
@@ -165,7 +188,9 @@ you the folder to drop each one in.
 and no audio VAE. The video engine needs its own checkpoint plus the two video-side VAEs.
 
 **Steps**: the image engine ignores the step knobs entirely - H3-Image is distilled to **6 steps at
-CFG 1, euler/simple**, and anything else is simply not what the checkpoint was trained for. On the
+CFG 1, euler/simple** (the fork's Image defaults and the hidden Settings knobs say the same), and
+anything else is simply not what the checkpoint was trained for. **Resolution** is set in
+megapixels (`image_megapixels`, 16 MP recommended, 4-16 MP trained range). On the
 video engine the TURBO checkpoints bake the turbo delta into the weights and want 6-8 steps of
 `res_multistep` / `simple`; a non-turbo H3 checkpoint wants 20-30. With a TURBO file, do **not**
 also load a turbo LoRA, and skip cache/Spectrum nodes on reference runs (the 10Eros README's advice:
